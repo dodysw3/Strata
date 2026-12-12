@@ -744,6 +744,13 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept) {
               "The average prompt and answer length of one request."]);
     avg.push(["Prompt reused", totals.prompt_tokens ? `${fmt((100 * totals.reused) / totals.prompt_tokens)}%` : "–",
               "How much of each prompt came from the engine's cache instead of being read again. High means follow-ups are fast."]);
+    // #457's totals: the MTP drafts since the server started, as the share accepted and the average drafts per request
+    if (totals.drafts_offered) {
+      avg.push(["MTP received", `${fmt(totals.drafts_accepted)} / ${fmt(totals.drafts_offered)} (${fmt((100 * totals.drafts_accepted) / totals.drafts_offered, 1)}%)`,
+                "Speculative draft tokens the engine accepted of the ones it offered, since the server started."]);
+      avg.push(["Draft tokens", `${fmt(totals.drafts_offered / totals.requests, 1)} per request`,
+                "Average speculative draft tokens offered per request since the server started."]);
+    }
     const t0 = new Date(totals.since * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
     avg.push(["Since", `${t0} · ${fmt(totals.requests)} requests`,
               "When this server began counting, and how many requests it has served. Loading or unloading the model does not reset it."]);
@@ -769,8 +776,12 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept) {
   // #5484: the VRAM hit rate column only when a request has one (a Mac and a model wholly in VRAM have no expert cache to hit)
   const anyHit = requests.some((r) => r.hit_rate != null);
   $("req-hit").hidden = !anyHit;
+  // #457's drafts, shown per request: the column only when the engine reported drafts for some request (a run without an MTP drafter has none)
+  const anyMtp = requests.some((r) => r.drafts_offered != null);
+  $("req-mtp").hidden = !anyMtp;
+  const cols = (anyHit ? 9 : 8) + (anyMtp ? 1 : 0);
   if (!requests.length) {
-    body.innerHTML = `<tr><td colspan="${anyHit ? 9 : 8}" class="muted">No requests yet</td></tr>`;
+    body.innerHTML = `<tr><td colspan="${cols}" class="muted">No requests yet</td></tr>`;
   } else {
     const badge = {stop: ["", "Done"], length: ["", "Max tokens"], cancel: ["st-badge--queued", "Stopped"],
                    disconnect: ["st-badge--queued", "Closed"], error: ["st-badge--error", "Error"],
@@ -785,9 +796,12 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept) {
       // Reused tokens are not prefetched again. Match the Monitor's existing Prefill metric.
       const fresh = r.prompt_tokens == null ? null : Math.max(0, r.prompt_tokens - (r.reused || 0));
       const prefillRate = fresh > 0 && r.prompt_ms > 0 ? fresh / (r.prompt_ms / 1000) : null;
+      // #457: the MTP drafts of this request; the share accepted of the ones offered (– when the engine offered none)
+      const mtp = r.drafts_offered ? `${(100 * (r.drafts_accepted || 0) / r.drafts_offered).toFixed(1)}%` : "–";
+      const mtpTip = r.drafts_offered ? `${fmt(r.drafts_accepted)} of ${fmt(r.drafts_offered)} draft tokens accepted` : "the engine offered no drafts for this request";
       return `<tr><td>${esc(t)}</td><td><span class="st-badge ${cls}">${esc(text)}</span>${proj}</td><td class="num">${fmt(r.prompt_tokens)}</td>
         <td class="num">${fmt(r.reused)}</td><td class="num">${fmt(r.output_tokens)}</td><td class="num">${fmt(prefillRate)}</td><td class="num">${fmt(r.decode_tok_s, 1)}</td>
-        ${anyHit ? `<td class="num">${hit}</td>` : ""}<td class="num">${fmt(r.duration_s, 1)} s</td></tr>`;
+        ${anyHit ? `<td class="num">${hit}</td>` : ""}${anyMtp ? `<td class="num" title="${esc(mtpTip)}">${mtp}</td>` : ""}<td class="num">${fmt(r.duration_s, 1)} s</td></tr>`;
     }).join("");
   }
   const all = $("req-all");
